@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 public class PlayerController2D : MonoBehaviour
 {
@@ -12,40 +11,56 @@ public class PlayerController2D : MonoBehaviour
     [Header("Прыжок")]
     public float jumpForce = 9.5f;
     public float gravity = 26f;
-    public Transform visual; // Дочерний объект со спрайтом героя
+    public Transform visual;
 
-    [Header("Спрайты (перетащи в Инспекторе)")]
+    [Header("Спрайты")]
     public SpriteRenderer spriteRenderer;
     public Sprite[] runFrames;
     public Sprite[] jumpFrames;
+    public Sprite[] throwFrames;
+    public Sprite[] tauntFrames;
     public float runFps = 9f;
+    public float actionFps = 13f;
+
+    [Header("Боёвка и насмешка")]
+    public float attackCooldown = 0.35f;
+    public float tauntCooldown = 5f;
+    public float projectileSpeed = 12f;
+    public int attackDamage = 5;
+    public Sprite projectileSprite;
+
+    public float TauntCooldownRemaining => Mathf.Max(0f, tauntCdTimer);
+    public float TauntCooldownDuration => tauntCooldown;
 
     private float jumpZ = 0f;
     private float vz = 0f;
     private bool onGround = true;
     private float animTimer = 0f;
 
+    private float attackCdTimer = 0f;
+    private float tauntCdTimer = 0f;
+
+    private bool isAttacking = false;
+    private bool isTaunting = false;
+    private float actionTimer = 0f;
+    private bool projectileSpawned = false;
+
     void Update()
     {
-        var kb = Keyboard.current;
-        if (kb == null) return;
+        if (attackCdTimer > 0f) attackCdTimer -= Time.deltaTime;
+        if (tauntCdTimer > 0f) tauntCdTimer -= Time.deltaTime;
 
-        float mx = 0f;
-        float my = 0f;
-        if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) mx -= 1f;
-        if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) mx += 1f;
-        if (kb.sKey.isPressed || kb.downArrowKey.isPressed) my -= 1f;
-        if (kb.wKey.isPressed || kb.upArrowKey.isPressed) my += 1f;
+        Vector2 move = GameInput.GetMove();
 
         Vector3 pos = transform.position;
-        pos.x += mx * moveSpeedX * Time.deltaTime;
-        pos.y = Mathf.Clamp(pos.y + my * moveSpeedY * Time.deltaTime, minCarpetY, maxCarpetY);
+        pos.x += move.x * moveSpeedX * Time.deltaTime;
+        pos.y = Mathf.Clamp(pos.y + move.y * moveSpeedY * Time.deltaTime, minCarpetY, maxCarpetY);
         transform.position = pos;
 
-        if (mx != 0f && spriteRenderer != null)
-            spriteRenderer.flipX = mx < 0f;
+        if (move.x != 0f && spriteRenderer != null)
+            spriteRenderer.flipX = move.x < 0f;
 
-        if (onGround && kb.spaceKey.wasPressedThisFrame)
+        if (onGround && GameInput.GetJumpPressed())
         {
             vz = jumpForce;
             onGround = false;
@@ -66,12 +81,99 @@ public class PlayerController2D : MonoBehaviour
         if (visual != null)
             visual.localPosition = new Vector3(0f, jumpZ, 0f);
 
-        UpdateAnimation(mx != 0f || my != 0f);
+        if (GameInput.GetAttackPressed() && attackCdTimer <= 0f)
+        {
+            StartAttack();
+        }
+        else if (GameInput.GetTauntPressed() && tauntCdTimer <= 0f && !isAttacking)
+        {
+            StartTaunt();
+        }
+
+        UpdateAnimation(move.sqrMagnitude > 0.01f);
+    }
+
+    void StartAttack()
+    {
+        isAttacking = true;
+        isTaunting = false;
+        actionTimer = 0f;
+        projectileSpawned = false;
+        attackCdTimer = attackCooldown;
+    }
+
+    void StartTaunt()
+    {
+        isTaunting = true;
+        isAttacking = false;
+        actionTimer = 0f;
+        tauntCdTimer = tauntCooldown;
+    }
+
+    void SpawnProjectile()
+    {
+        float dir = (spriteRenderer != null && spriteRenderer.flipX) ? -1f : 1f;
+        Vector3 spawnPos = (visual != null ? visual.position : transform.position) + new Vector3(dir * 0.7f, 0.15f, 0f);
+        var go = new GameObject("HeroProjectile");
+        go.transform.position = spawnPos;
+        var proj = go.AddComponent<PlayerProjectile>();
+        proj.Init(dir, projectileSpeed, attackDamage, projectileSprite);
     }
 
     void UpdateAnimation(bool moving)
     {
         if (spriteRenderer == null) return;
+
+        if (isAttacking)
+        {
+            if (throwFrames != null && throwFrames.Length > 0)
+            {
+                actionTimer += Time.deltaTime * actionFps;
+                int idx = Mathf.FloorToInt(actionTimer);
+                if (!projectileSpawned && idx >= Mathf.Min(2, throwFrames.Length - 1))
+                {
+                    SpawnProjectile();
+                    projectileSpawned = true;
+                }
+                if (idx >= throwFrames.Length)
+                {
+                    if (!projectileSpawned) SpawnProjectile();
+                    isAttacking = false;
+                }
+                else
+                {
+                    spriteRenderer.sprite = throwFrames[idx];
+                    return;
+                }
+            }
+            else
+            {
+                SpawnProjectile();
+                isAttacking = false;
+            }
+        }
+
+        if (isTaunting)
+        {
+            if (tauntFrames != null && tauntFrames.Length > 0)
+            {
+                actionTimer += Time.deltaTime * actionFps;
+                int idx = Mathf.FloorToInt(actionTimer);
+                if (idx >= tauntFrames.Length)
+                {
+                    isTaunting = false;
+                }
+                else
+                {
+                    spriteRenderer.sprite = tauntFrames[idx];
+                    return;
+                }
+            }
+            else
+            {
+                isTaunting = false;
+            }
+        }
 
         if (!onGround && jumpFrames != null && jumpFrames.Length > 0)
         {
